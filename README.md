@@ -50,7 +50,7 @@ fill in the two values. The tests refuse to run against a hosted project.
 2. In Authentication, under the Email provider, turn "Confirm email" off and set the
    minimum password length to 8.
 3. Apply the migrations: `npx supabase login`, `npx supabase link` and
-   `npx supabase db push`.
+   `npx supabase db push --remote`.
 
 ## License
 

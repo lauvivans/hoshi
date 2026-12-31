@@ -8,15 +8,16 @@
     "node": ">=24"
   },
   "scripts": {
-    "db": "docker compose up -d --wait",
-    "dev": "node --watch --env-file-if-exists=.env src/server.js",
-    "start": "node --env-file-if-exists=.env src/server.js",
-    "seed": "node --env-file-if-exists=.env src/seed.js",
-    "test": "node --env-file-if-exists=.env --test",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepare": "husky"
+    "prepare": "husky",
+    "dev": "vite --port 3000",
+    "build": "vite build",
+    "preview": "vite preview --port 3000",
+    "db": "supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor",
+    "db:env": "supabase status -o env --override-name api.url=VITE_SUPABASE_URL --override-name auth.publishable_key=VITE_SUPABASE_PUBLISHABLE_KEY --override-name db.url=TEST_DB_URL",
+    "test": "node --env-file-if-exists=.env.local --test"
   },
   "lint-staged": {
     "*.js": [
@@ -28,8 +29,7 @@
   "dependencies": {
     "@fontsource/klee-one": "5.3.2",
     "@fontsource/zen-maru-gothic": "5.3.2",
-    "express": "^5.3.0",
-    "pg": "^8.23.1"
+    "@supabase/supabase-js": "2.120.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -37,6 +37,9 @@
     "globals": "^17.15.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.7.1",
-    "prettier": "^3.10.3"
+    "pg": "8.23.1",
+    "prettier": "^3.10.3",
+    "supabase": "3.7.0",
+    "vite": "8.4.4"
   }
 }

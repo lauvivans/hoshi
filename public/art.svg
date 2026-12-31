@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="star" viewBox="0 0 24 24">
+    <polygon points="12.0,2.0 15.2,8.6 22.5,9.6 17.2,14.7 18.5,21.9 12.0,18.5 5.5,21.9 6.8,14.7 1.5,9.6 8.8,8.6" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 24 24">
+    <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+  </symbol>
+  <symbol id="lantern" viewBox="0 0 52 52">
+    <path d="M26 1V6M26 46V51" stroke-width="2" style="stroke: var(--coral)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="5" width="20" height="5" rx="1" style="fill: var(--yukata)"/>
+    <rect x="16" y="42" width="20" height="5" rx="1" style="fill: var(--yukata)"/>
+    <path d="M16 9H36C46 14 46 38 36 43H16C6 38 6 14 16 9Z" style="fill: var(--moon)"/>
+    <path d="M11 17Q26 20 41 17M11 35Q26 38 41 35" stroke-width="1.5" style="stroke: var(--coral)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+
+  <!-- Hoshi, cut out of paper in front of the moon. Each mood adds a face and arms. -->
+  <g id="hoshi-base">
+    <circle cx="120" cy="120" r="112" style="fill: var(--moon)"/>
+    <path d="M58 118C52 62 82 36 120 36C158 36 188 62 182 118L186 156Q170 166 152 160H88Q70 166 54 156Z" style="fill: var(--ink)"/>
+    <path d="M44 202C60 180 84 170 104 168H136C156 170 180 180 196 202A112 112 0 0 1 44 202Z" style="fill: var(--yukata)"/>
+    <path d="M108 148H132V170L120 192L108 170Z" style="fill: var(--skin-shade)"/>
+    <path d="M105 167L126 202M135 167L106 216" stroke-width="9" style="stroke: var(--paper)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M69.6 220H170.4A112 112 0 0 1 69.6 220Z" style="fill: var(--ink)"/>
+    <ellipse cx="120" cy="112" rx="50" ry="46" style="fill: var(--skin)"/>
+    <path d="M66 114C60 66 92 46 120 46C148 46 180 66 174 114C168 102 162 95 158 91L150 99L140 89L126 98L112 88L98 99L86 91C76 97 70 105 66 114Z" style="fill: var(--ink)"/>
+    <polygon points="160.0,57.0 164.4,65.9 174.3,67.4 167.1,74.3 168.8,84.1 160.0,79.5 151.2,84.1 152.9,74.3 145.7,67.4 155.6,65.9" stroke-width="3" stroke-linejoin="round" style="fill: var(--coral); stroke: var(--coral)"/>
+    <ellipse cx="85" cy="134" rx="8" ry="5" style="fill: var(--cheek)"/>
+    <ellipse cx="155" cy="134" rx="8" ry="5" style="fill: var(--cheek)"/>
+  </g>
+
+  <symbol id="hoshi-wish" viewBox="0 0 240 240">
+    <use href="#hoshi-base" />
+    <path d="M90 119Q99 127 108 119M132 119Q141 127 150 119" stroke-width="4" style="stroke: var(--ink)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M112 137Q120 144 128 137" stroke-width="3.5" style="stroke: var(--ink)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M66 206L108 182L116 202L88 222ZM174 206L132 182L124 202L152 222Z" style="fill: var(--yukata-shade)"/>
+    <path d="M119 208C108 206 106 192 111 182Q115 170 119 170ZM121 208C132 206 134 192 129 182Q125 170 121 170Z" style="fill: var(--skin)"/>
+  </symbol>
+
+  <symbol id="hoshi-secret" viewBox="0 0 240 240">
+    <use href="#hoshi-base" />
+    <ellipse cx="99" cy="120" rx="4.5" ry="6.5" style="fill: var(--ink)"/><circle cx="100.5" cy="117.5" r="1.6" style="fill: var(--paper)"/><path d="M132 122Q141 113 150 122" stroke-width="4" style="stroke: var(--ink)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M112 137Q120 144 128 137" stroke-width="3.5" style="stroke: var(--ink)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M178 206L142 164L122 178L146 224Z" style="fill: var(--yukata-shade)"/>
+    <path d="M124 160L120 138" stroke-width="12" style="stroke: var(--skin-shade)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="130" cy="166" r="13" style="fill: var(--skin-shade)"/>
+    <path d="M124 160L120 138" stroke-width="8" style="stroke: var(--skin)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="130" cy="166" r="11" style="fill: var(--skin)"/>
+  </symbol>
+
+  <symbol id="hoshi-happy" viewBox="0 0 240 240">
+    <use href="#hoshi-base" />
+    <path d="M90 123Q99 113 108 123M132 123Q141 113 150 123" stroke-width="4" style="stroke: var(--ink)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M109 134H131Q130 148 120 148Q110 148 109 134Z" style="fill: var(--ink)"/>
+    <g transform="rotate(8 200 120)">
+      <rect x="188" y="88" width="24" height="66" rx="2" style="fill: var(--sky)"/>
+      <circle cx="200" cy="95" r="2.5" style="fill: var(--night)"/>
+      <polygon points="200.0,107.0 202.1,111.2 206.7,111.8 203.3,115.1 204.1,119.7 200.0,117.5 195.9,119.7 196.7,115.1 193.3,111.8 197.9,111.2" style="fill: var(--paper)"/>
+      <path d="M195 130H205M195 137H205" stroke-width="2" style="stroke: var(--ink)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <path d="M186 196L206 166L186 156L154 196Z" style="fill: var(--yukata-shade)"/>
+    <circle cx="197" cy="156" r="11" style="fill: var(--skin)"/>
+  </symbol>
+
+  <symbol id="hoshi-oops" viewBox="0 0 240 240">
+    <use href="#hoshi-base" />
+    <ellipse cx="99" cy="120" rx="4.5" ry="6.5" style="fill: var(--ink)"/><ellipse cx="141" cy="120" rx="4.5" ry="6.5" style="fill: var(--ink)"/><circle cx="100.5" cy="117.5" r="1.6" style="fill: var(--paper)"/><circle cx="142.5" cy="117.5" r="1.6" style="fill: var(--paper)"/>
+    <path d="M111 141Q115.5 136 120 141T129 141" stroke-width="3.5" style="stroke: var(--ink)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M90 109L104 105M136 105L150 109" stroke-width="3" style="stroke: var(--ink)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M182 84Q192 98 182 102Q172 98 182 84Z" style="fill: var(--sky)"/>
+  </symbol>
+</svg>

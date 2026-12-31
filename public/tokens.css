@@ -1,0 +1,79 @@
+/*
+  Hoshi design tokens.
+
+  Look: a Tanabata night. Wishes are colored paper strips (tanzaku) tied to a
+  bamboo stalk, under an indigo sky. Everything is flat cut paper: no outlines.
+*/
+:root {
+  /* Night */
+  --night: #1d2553;
+  --night-raised: #2b356f;
+  --night-line: #6470ad;
+  --mist: #c3cbf0;
+
+  /* Paper */
+  --paper: #fbfcff;
+  --paper-line: #8d94b8;
+  --ink: #151a3a;
+  --moon: #ffd25e;
+  --coral: #ff9583;
+  --leaf: #96d9ab;
+  --sky: #a3d8f7;
+
+  /* Bamboo and stamp */
+  --bamboo: #5aa873;
+  --bamboo-dark: #3a7d53;
+  --stamp: #b3202f;
+
+  /* Hoshi */
+  --skin: #ffe2cc;
+  --skin-shade: #f2bfa2;
+  --cheek: #ff9d8c;
+  --yukata: #f26d5b;
+  --yukata-shade: #d04f40;
+
+  --font: 'Zen Maru Gothic', system-ui, sans-serif;
+  --font-wish: 'Klee One', 'Zen Maru Gothic', cursive;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.3125rem;
+  --text-xl: clamp(1.75rem, 6vw, 2.5rem);
+  --text-hero: clamp(2.5rem, 9vw, 4rem);
+  --weight-medium: 500;
+  --weight-wish: 600;
+  --weight-bold: 700;
+  --weight-black: 900;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2.5rem;
+  --space-10: 4rem;
+
+  --radius: 0.375rem;
+  --radius-paper: 0.1875rem;
+  --radius-round: 50%;
+  --border: 2px;
+  --outline: 3px;
+
+  --control-height: 2.75rem;
+  --icon-size: 1.5rem;
+  --lantern-size: 3.25rem;
+  --bamboo-width: 0.875rem;
+  --bamboo-node: 5rem;
+  --hole-size: 0.75rem;
+  --item-text-min: 9rem;
+  --hero-text-min: 14rem;
+  --column-min: 17rem;
+  --form-width: 24rem;
+  --page-width: 60rem;
+  --list-width: 42rem;
+  --hoshi-sm: 9rem;
+  --hoshi-lg: min(100%, 26rem);
+
+  --sway: -0.6deg;
+  --speed: 220ms;
+}

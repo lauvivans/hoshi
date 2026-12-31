@@ -30,3 +30,7 @@ npm run dev    # http://localhost:3000
 `npm test` needs the database running. It removes the users it creates.
 
 To use another database or port, copy `.env.example` to `.env`.
+
+## License
+
+[MIT](LICENSE)

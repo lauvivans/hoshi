@@ -1,276 +1,493 @@
-import { fileURLToPath } from 'node:url'
-import express from 'express'
-import {
-  createSession,
-  deleteSession,
-  findSessionUser,
-  hashPassword,
-  newToken,
-  sha256,
-  verifyPassword,
-} from './auth.js'
-import { query } from './db.js'
+import { createClient } from '@supabase/supabase-js'
+import { createApi } from './api.js'
+import './tokens.css'
+import './style.css'
 
-export const app = express()
-app.use(express.static(fileURLToPath(new URL('../public', import.meta.url))))
-// Fonts come from npm packages, so the page makes no third-party requests.
-for (const name of ['@fontsource/zen-maru-gothic', '@fontsource/klee-one'])
-  app.use(
-    '/fonts',
-    express.static(
-      fileURLToPath(new URL(`../node_modules/${name}/files`, import.meta.url)),
-    ),
-  )
-app.use(express.json())
-
-const COOKIE = 'session'
-const cookieOptions = {
-  httpOnly: true,
-  sameSite: 'lax',
-  secure: process.env.NODE_ENV === 'production',
-}
-
-const readToken = (req) =>
-  req.headers.cookie?.match(/(?:^|;\s*)session=([a-f0-9]{64})(?:;|$)/)?.[1]
-
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message)
-    this.status = status
-  }
-}
-
-async function logIn(res, user) {
-  const maxAge = 30 * 24 * 60 * 60 * 1000
-  res.cookie(COOKIE, await createSession(user.id), { ...cookieOptions, maxAge })
-  res.json({ username: user.username })
-}
-
-function readCredentials(body) {
-  const username = String(body?.username ?? '')
-    .trim()
-    .toLowerCase()
-  const password = String(body?.password ?? '')
-  return { username, password }
-}
-
-app.post('/api/signup', async (req, res) => {
-  const { username, password } = readCredentials(req.body)
-  if (!/^[a-z0-9_]{3,20}$/.test(username))
-    throw new HttpError(
-      400,
-      'O usuário precisa ter de 3 a 20 caracteres: letras sem acento, números ou _.',
-    )
-  if (password.length < 8 || password.length > 200)
-    throw new HttpError(400, 'A senha precisa ter pelo menos 8 caracteres.')
-
-  const { rows } = await query(
-    `INSERT INTO users (username, password_hash) VALUES ($1, $2)
-     ON CONFLICT (username) DO NOTHING RETURNING id, username`,
-    [username, await hashPassword(password)],
-  )
-  if (!rows[0]) throw new HttpError(409, 'Esse usuário já existe.')
-  await logIn(res, rows[0])
-})
-
-app.post('/api/login', async (req, res) => {
-  const { username, password } = readCredentials(req.body)
-  const { rows } = await query('SELECT * FROM users WHERE username = $1', [
-    username,
-  ])
-  if (!rows[0] || !(await verifyPassword(password, rows[0].password_hash)))
-    throw new HttpError(401, 'Usuário ou senha incorretos.')
-  await logIn(res, rows[0])
-})
-
-app.post('/api/logout', async (req, res) => {
-  const token = readToken(req)
-  if (token) await deleteSession(token)
-  res.clearCookie(COOKIE, cookieOptions).sendStatus(204)
-})
-
-// Every route below requires a logged-in user.
-app.use('/api', async (req, res, next) => {
-  const token = readToken(req)
-  req.user = token && (await findSessionUser(token))
-  if (!req.user) throw new HttpError(401, 'Entre para continuar.')
-  next()
-})
-
-app.param('id', (req, res, next, id) =>
-  next(
-    /^\d{1,9}$/.test(id) ? undefined : new HttpError(404, 'Não encontrado.'),
+const api = createApi(
+  createClient(
+    import.meta.env.VITE_SUPABASE_URL,
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+    // The URL hash belongs to the app's own routes.
+    { auth: { detectSessionInUrl: false } },
   ),
 )
+const root = document.querySelector('#app')
+let me = null // username
 
-app.get('/api/me', (req, res) => res.json({ username: req.user.username }))
-
-app.get('/api/people', async (req, res) => {
-  const { rows } = await query(
-    `SELECT u.username, count(i.id)::int AS items
-     FROM connections c
-     JOIN users u ON u.id = c.friend_id
-     LEFT JOIN items i ON i.owner_id = u.id
-     WHERE c.user_id = $1 GROUP BY u.id ORDER BY u.username`,
-    [req.user.id],
-  )
-  res.json(rows)
-})
-
-// Finds the user themselves or someone connected to them. Strangers get the
-// same answer as unknown names, so nobody can probe who has an account.
-async function findVisibleUser(username, viewerId) {
-  const { rows } = await query(
-    `SELECT id FROM users u WHERE username = $1 AND (id = $2 OR EXISTS (
-       SELECT FROM connections WHERE user_id = $2 AND friend_id = u.id))`,
-    [username, viewerId],
-  )
-  if (!rows[0]) throw new HttpError(404, 'Essa pessoa não está na sua lista.')
-  return rows[0]
-}
-
-app.delete('/api/people/:username', async (req, res) => {
-  const friend = await findVisibleUser(req.params.username, req.user.id)
-  // Reservations between the two are released, so no item stays blocked.
-  await query(
-    `WITH removed AS (
-       DELETE FROM connections
-       WHERE (user_id, friend_id) IN (($1, $2), ($2, $1))
-     )
-     UPDATE items SET reserved_by = NULL
-     WHERE (owner_id, reserved_by) IN (($1, $2), ($2, $1))`,
-    [req.user.id, friend.id],
-  )
-  res.sendStatus(204)
-})
-
-// An invite works for anyone who has the link until it expires.
-app.post('/api/invites', async (req, res) => {
-  const token = newToken()
-  await query('INSERT INTO invites (token_hash, user_id) VALUES ($1, $2)', [
-    sha256(token),
-    req.user.id,
-  ])
-  res.status(201).json({ token })
-})
-
-async function findInviter(token, userId) {
-  const { rows } = await query(
-    `SELECT u.id, u.username FROM invites i JOIN users u ON u.id = i.user_id
-     WHERE i.token_hash = $1 AND i.expires_at > now()`,
-    [sha256(token)],
-  )
-  if (!rows[0])
-    throw new HttpError(404, 'Esse convite não existe ou já expirou.')
-  if (rows[0].id === userId)
-    throw new HttpError(
-      400,
-      'Esse convite é seu. Envie o link para quem você quer convidar.',
-    )
-  return rows[0]
-}
-
-app.get('/api/invites/:token', async (req, res) => {
-  const { username } = await findInviter(req.params.token, req.user.id)
-  res.json({ username })
-})
-
-app.post('/api/invites/:token/accept', async (req, res) => {
-  const { id, username } = await findInviter(req.params.token, req.user.id)
-  await query(
-    `INSERT INTO connections (user_id, friend_id) VALUES ($1, $2), ($2, $1)
-     ON CONFLICT DO NOTHING`,
-    [req.user.id, id],
-  )
-  res.json({ username })
-})
-
-app.get('/api/lists/:username', async (req, res) => {
-  const owner = await findVisibleUser(req.params.username, req.user.id)
-
-  const { rows } = await query(
-    `SELECT id, name, note, url, reserved_by FROM items
-     WHERE owner_id = $1 ORDER BY created_at DESC, id DESC`,
-    [owner.id],
-  )
-  const isOwner = owner.id === req.user.id
-  // The owner never learns about reservations, and visitors never learn whose they are.
-  const items = rows.map(({ reserved_by, ...item }) => {
-    if (isOwner) return item
-    if (reserved_by === null) return { ...item, status: 'free' }
-    return { ...item, status: reserved_by === req.user.id ? 'mine' : 'taken' }
-  })
-  res.json(items)
-})
-
-function parseItem(body) {
-  const text = (value) => String(value ?? '').trim() || null
-  const item = {
-    name: text(body?.name),
-    note: text(body?.note),
-    url: text(body?.url),
+// Children are appended as text nodes, so user content is never parsed as HTML.
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag)
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value)
+    else if (value === true) node.setAttribute(key, '')
+    else if (value) node.setAttribute(key, value)
   }
-  if (!item.name || item.name.length > 120)
-    throw new HttpError(400, 'Dê um nome de até 120 caracteres ao item.')
-  if (item.note?.length > 500)
-    throw new HttpError(400, 'A observação pode ter até 500 caracteres.')
-  // Restricting the protocol keeps javascript: links out of other people's pages.
-  if (item.url && !/^https?:$/.test(URL.parse(item.url)?.protocol))
-    throw new HttpError(400, 'O link precisa começar com http:// ou https://.')
-  return item
+  node.append(...children.filter(Boolean))
+  return node
 }
 
-app.post('/api/items', async (req, res) => {
-  const { name, note, url } = parseItem(req.body)
-  const { rows } = await query(
-    `INSERT INTO items (owner_id, name, note, url)
-     VALUES ($1, $2, $3, $4) RETURNING id, name, note, url`,
-    [req.user.id, name, note, url],
+// Draws a symbol from art.svg. It is decorative, so screen readers skip it.
+function art(name, className = 'icon') {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  const use = document.createElementNS(ns, 'use')
+  svg.setAttribute('class', className)
+  svg.setAttribute('aria-hidden', 'true')
+  use.setAttribute('href', `art.svg#${name}`)
+  svg.append(use)
+  return svg
+}
+
+function show(...children) {
+  root.replaceChildren(...children.filter(Boolean))
+}
+
+function field(label, name, props = {}) {
+  return h('label', {}, label, h('input', { name, ...props }))
+}
+
+// Builds a form that disables its button while sending and shows API errors.
+function form(submitLabel, fields, onsubmit) {
+  const error = h('p', { class: 'error', role: 'alert' })
+  const button = h('button', {}, submitLabel)
+  const send = async (event) => {
+    event.preventDefault()
+    error.textContent = ''
+    button.disabled = true
+    try {
+      await onsubmit(Object.fromEntries(new FormData(event.target)))
+    } catch (err) {
+      error.textContent = err.message
+    } finally {
+      button.disabled = false
+    }
+  }
+  return h('form', { onsubmit: send }, ...fields, error, button)
+}
+
+function showAuth(mode = 'login') {
+  const isLogin = mode === 'login'
+  const submit = async (data) => {
+    me = await (isLogin ? api.logIn(data) : api.signUp(data))
+    // Someone who came from an invite link goes on to that invite.
+    goTo(location.hash.startsWith(INVITE) ? location.hash : '#/')
+  }
+  show(
+    h('header', { class: 'topbar' }, brand()),
+    h(
+      'div',
+      { class: 'welcome' },
+      h(
+        'div',
+        { class: 'welcome-text' },
+        h('h1', {}, 'Pendure o seu desejo'),
+        h(
+          'p',
+          {},
+          location.hash.startsWith(INVITE)
+            ? 'Você recebeu um convite! Entre ou crie uma conta para aceitar.'
+            : 'Eu sou Hoshi. Escreva o que você quer ganhar e veja o que dar para quem você gosta.',
+        ),
+        form(
+          isLogin ? 'Entrar' : 'Criar conta',
+          [
+            field('Usuário', 'username', {
+              required: true,
+              autocomplete: 'username',
+              autocapitalize: 'none',
+            }),
+            field('Senha', 'password', {
+              type: 'password',
+              required: true,
+              minlength: isLogin ? null : '8',
+              autocomplete: isLogin ? 'current-password' : 'new-password',
+            }),
+          ],
+          submit,
+        ),
+        h(
+          'button',
+          {
+            class: 'ghost',
+            onclick: () => showAuth(isLogin ? 'signup' : 'login'),
+          },
+          isLogin ? 'Quero criar uma conta' : 'Já tenho conta',
+        ),
+      ),
+      art('hoshi-wish', 'hoshi'),
+    ),
   )
-  res.status(201).json(rows[0])
-})
+}
 
-app.delete('/api/items/:id', async (req, res) => {
-  const { rowCount } = await query(
-    'DELETE FROM items WHERE id = $1 AND owner_id = $2',
-    [req.params.id, req.user.id],
+// Setting the same hash fires no hashchange, so render directly in that case.
+function goTo(hash) {
+  if (location.hash === hash) return render()
+  location.hash = hash
+}
+
+// Opens a modal. `build` gets a function that closes it and returns the content.
+function openDialog(title, build) {
+  const dialog = h(
+    'dialog',
+    { 'aria-labelledby': 'dialog-title', onclose: () => dialog.remove() },
+    h('h1', { id: 'dialog-title' }, title),
+    ...build(() => dialog.close()),
   )
-  if (!rowCount) throw new HttpError(404, 'Item não encontrado.')
-  res.sendStatus(204)
-})
+  document.body.append(dialog)
+  dialog.showModal()
+}
 
-app.put('/api/items/:id/reservation', async (req, res) => {
-  // One conditional UPDATE, so two people can't reserve the same item at once.
-  const { rowCount } = await query(
-    `UPDATE items SET reserved_by = $2
-     WHERE id = $1 AND reserved_by IS NULL AND EXISTS (
-       SELECT FROM connections WHERE user_id = $2 AND friend_id = owner_id)`,
-    [req.params.id, req.user.id],
+function closeButton(label, close, props = {}) {
+  return h('button', { class: 'ghost', onclick: close, ...props }, label)
+}
+
+function openConfirmDialog(title, text, label, onconfirm) {
+  openDialog(title, (close) => [
+    form(label, [h('p', {}, text)], async () => {
+      await onconfirm()
+      close()
+    }),
+    // Focus starts here, so pressing Enter by accident confirms nothing.
+    closeButton('Cancelar', close, { autofocus: true }),
+  ])
+}
+
+function openErrorDialog(err) {
+  openDialog('Não deu certo', (close) => [
+    h('p', {}, err.message),
+    closeButton('Entendi', close),
+  ])
+}
+
+const removeItem = (item) =>
+  openConfirmDialog(
+    'Remover desejo?',
+    `"${item.name}" vai sair da sua lista.`,
+    'Remover',
+    async () => {
+      await api.removeItem(item.id)
+      await render()
+    },
   )
-  if (!rowCount)
-    throw new HttpError(409, 'Esse item não está disponível para reserva.')
-  res.sendStatus(204)
-})
 
-app.delete('/api/items/:id/reservation', async (req, res) => {
-  await query(
-    'UPDATE items SET reserved_by = NULL WHERE id = $1 AND reserved_by = $2',
-    [req.params.id, req.user.id],
+const removePerson = (username) =>
+  openConfirmDialog(
+    'Remover pessoa?',
+    `Você e ${username} deixam de ver a lista um do outro, e as reservas entre vocês são desfeitas.`,
+    'Remover',
+    async () => {
+      await api.removePerson(username)
+      goTo(PEOPLE)
+    },
   )
-  res.sendStatus(204)
+
+async function openInviteDialog(event) {
+  const button = event.currentTarget
+  button.disabled = true
+  try {
+    const token = await api.createInvite()
+    const input = h('input', {
+      readonly: true,
+      value: `${location.origin}${location.pathname}${INVITE}${token}`,
+    })
+    const copy = async (event) => {
+      const button = event.currentTarget
+      input.select()
+      try {
+        await navigator.clipboard.writeText(input.value)
+        button.textContent = 'Link copiado'
+      } catch {
+        // Browsers block the clipboard outside HTTPS; the link stays selected.
+        button.textContent = 'Copie o link selecionado'
+      }
+    }
+    openDialog('Convidar', (close) => [
+      h(
+        'div',
+        { class: 'invite' },
+        h(
+          'p',
+          {},
+          'Quem abrir este link e aceitar vai ver a sua lista, e você vai ver a dela. Ele vale por 7 dias e serve para mais de uma pessoa.',
+        ),
+        h('label', {}, 'Link do convite', input),
+        h('button', { onclick: copy, autofocus: true }, 'Copiar link'),
+      ),
+      closeButton('Fechar', close),
+    ])
+  } catch (err) {
+    openErrorDialog(err)
+  } finally {
+    button.disabled = false
+  }
+}
+
+// Runs an item action, then reloads the list so it always matches the server.
+async function act(event, action) {
+  event.target.disabled = true
+  try {
+    await action()
+  } catch (err) {
+    openErrorDialog(err)
+  }
+  await render()
+}
+
+function itemActions(item) {
+  if (!item.status) {
+    return [
+      h(
+        'button',
+        { class: 'ghost', onclick: () => removeItem(item) },
+        'Remover',
+      ),
+    ]
+  }
+  if (item.status === 'taken') return [h('span', {}, 'Outra pessoa vai dar')]
+  if (item.status === 'mine')
+    return [
+      h('span', { class: 'stamp' }, 'Você vai dar'),
+      h(
+        'button',
+        {
+          class: 'ghost',
+          onclick: (event) => act(event, () => api.release(item.id)),
+        },
+        'Desfazer',
+      ),
+    ]
+  return [
+    h(
+      'button',
+      {
+        onclick: (event) => act(event, () => api.reserve(item.id)),
+      },
+      'Reservar',
+    ),
+  ]
+}
+
+// The strip's color comes from the item's id, so it stays the same on every visit.
+function strip(item) {
+  return h(
+    'li',
+    { class: `strip strip-${item.id % 4} ${item.status ?? ''}` },
+    h(
+      'div',
+      { class: 'strip-text' },
+      h('h2', {}, item.name),
+      item.note && h('p', {}, item.note),
+      item.url &&
+        h(
+          'a',
+          { href: item.url, target: '_blank', rel: 'noopener noreferrer' },
+          `Ver em ${new URL(item.url).hostname}`,
+        ),
+    ),
+    h('div', { class: 'strip-actions' }, ...itemActions(item)),
+  )
+}
+
+function openAddDialog() {
+  openDialog('Novo desejo', (close) => [
+    form(
+      'Pendurar',
+      [
+        field('O que você quer?', 'name', { required: true, maxlength: '120' }),
+        field('Observação (opcional)', 'note', { maxlength: '500' }),
+        field('Link (opcional)', 'url', { type: 'url' }),
+      ],
+      async (data) => {
+        await api.addItem(data)
+        close()
+        goTo('#/')
+      },
+    ),
+    closeButton('Cancelar', close),
+  ])
+}
+
+const PEOPLE = '#/pessoas'
+const LIST = '#/lista/'
+const INVITE = '#/convite/'
+
+const brand = () => h('span', { class: 'brand' }, art('star'), 'Hoshi')
+
+function topBar(current) {
+  const link = (href, label) =>
+    h('a', { href, 'aria-current': href === current && 'page' }, label)
+  return h(
+    'header',
+    { class: 'topbar' },
+    brand(),
+    h(
+      'nav',
+      { 'aria-label': 'Principal' },
+      link('#/', 'Minha lista'),
+      link(PEOPLE, 'Pessoas'),
+    ),
+    h('button', { onclick: logOut }, `Sair (${me})`),
+  )
+}
+
+// Hoshi opens every screen with a comment. Moods: wish, secret, happy, oops.
+function hero(mood, title, comment, action) {
+  return h(
+    'div',
+    { class: 'hero' },
+    art(`hoshi-${mood}`, 'hoshi'),
+    h(
+      'div',
+      { class: 'hero-text' },
+      h('h1', {}, title),
+      h('p', { role: mood === 'oops' && 'alert' }, comment),
+      action,
+    ),
+  )
+}
+
+async function logOut() {
+  await api.logOut()
+  me = null
+  showAuth()
+}
+
+async function peopleScreen() {
+  const people = await api.people()
+  const person = ({ username, items }) =>
+    h(
+      'li',
+      {},
+      h(
+        'a',
+        { class: 'person', href: LIST + username },
+        h(
+          'span',
+          { class: 'lantern', 'aria-hidden': 'true' },
+          art('lantern'),
+          h('span', {}, username[0]),
+        ),
+        h(
+          'span',
+          { class: 'person-text' },
+          h('strong', {}, username),
+          items === 1 ? '1 desejo' : `${items} desejos`,
+        ),
+        art('arrow'),
+      ),
+    )
+  return [
+    topBar(PEOPLE),
+    hero(
+      'happy',
+      'Pessoas',
+      people.length
+        ? 'De quem você quer ver os desejos?'
+        : 'Ainda não tem ninguém por aqui. Convide alguém para vocês verem a lista um do outro.',
+      h('button', { onclick: openInviteDialog }, 'Convidar'),
+    ),
+    people.length && h('ul', { class: 'people' }, ...people.map(person)),
+  ]
+}
+
+function strips(items) {
+  return items.length && h('ul', { class: 'strips' }, ...items.map(strip))
+}
+
+async function myListScreen() {
+  const items = await api.list(me)
+  return [
+    topBar('#/'),
+    hero(
+      'wish',
+      'Minha lista',
+      items.length
+        ? 'Se alguém reservar um desejo seu, eu guardo segredo.'
+        : 'O bambu está vazio. Qual é o seu primeiro desejo?',
+      h('button', { onclick: openAddDialog }, 'Novo desejo'),
+    ),
+    strips(items),
+  ]
+}
+
+async function friendListScreen(username) {
+  const items = await api.list(username)
+  return [
+    topBar(PEOPLE),
+    hero(
+      'secret',
+      `Lista de ${username}`,
+      items.length
+        ? `Reserve o que você vai dar. Não conto nada para ${username}.`
+        : `${username} ainda não pendurou nenhum desejo.`,
+    ),
+    strips(items),
+    h(
+      'button',
+      { class: 'ghost remove-person', onclick: () => removePerson(username) },
+      `Remover ${username} das suas pessoas`,
+    ),
+  ]
+}
+
+async function inviteScreen(token) {
+  const username = await api.getInvite(token)
+  return [
+    h('header', { class: 'topbar' }, brand()),
+    h(
+      'div',
+      { class: 'welcome' },
+      h(
+        'div',
+        { class: 'welcome-text' },
+        h('h1', {}, 'Chegou um convite'),
+        h(
+          'p',
+          {},
+          `${username} quer trocar listas com você. Ao aceitar, vocês passam a ver a lista um do outro.`,
+        ),
+        form('Aceitar convite', [], async () => {
+          await api.acceptInvite(token)
+          goTo(LIST + username)
+        }),
+        h('button', { class: 'ghost', onclick: () => goTo('#/') }, 'Agora não'),
+      ),
+      art('hoshi-happy', 'hoshi'),
+    ),
+  ]
+}
+
+function loadScreen(hash) {
+  if (hash === PEOPLE) return peopleScreen()
+  if (hash.startsWith(INVITE)) return inviteScreen(hash.slice(INVITE.length))
+  const username = hash.startsWith(LIST) && hash.slice(LIST.length)
+  if (username && username !== me) return friendListScreen(username)
+  return myListScreen()
+}
+
+let lastRender = 0
+async function render() {
+  const current = ++lastRender
+  let screen
+  try {
+    screen = await loadScreen(location.hash)
+  } catch (err) {
+    if (err.loggedOut) {
+      me = null
+      return showAuth()
+    }
+    screen = [topBar(), hero('oops', 'Não deu certo', err.message)]
+  }
+  // Skip if a newer navigation started, or the user logged out, meanwhile.
+  if (current === lastRender && me) show(...screen)
+}
+
+window.addEventListener('hashchange', () => {
+  if (!me) return showAuth()
+  scrollTo(0, 0)
+  render()
 })
 
-app.use('/api', () => {
-  throw new HttpError(404, 'Não encontrado.')
-})
-
-// Express identifies error handlers by their four parameters.
-// eslint-disable-next-line no-unused-vars
-app.use((error, req, res, next) => {
-  const status = error.status ?? 500
-  if (status >= 500) console.error(error)
-  const known = error instanceof HttpError
-  res
-    .status(status)
-    .json({ error: known ? error.message : 'Algo deu errado. Tente de novo.' })
-})
+me = await api.currentUser().catch(() => null)
+if (me) await render()
+else showAuth()

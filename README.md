@@ -13,23 +13,44 @@ Owners never see that an item was reserved.
 Lists are only visible between connected people. To connect, one person creates
 an invite link (valid for 7 days, reusable) and the other accepts it.
 
-Prototype built with Node, Express, PostgreSQL and plain HTML/CSS/JS.
+## How it works
 
-## Running
+The app is a static page (plain HTML, CSS and JavaScript, built with Vite). There is
+no server of its own: the browser talks to [Supabase](https://supabase.com), which
+provides the PostgreSQL database, the API and the login.
+
+- **Access rules live in the database**, in `supabase/migrations`. The key in the
+  browser is public, so these rules are what protects the data. A change there needs
+  a test in `test/api.test.js`.
+- **People sign up with a username and a password.** Supabase Auth needs an email, so
+  the app builds an internal address from the username. No email is sent, so there is
+  no password recovery: a project admin has to set a new password.
+
+## Running locally
 
 Requires Node 24+ and Docker.
 
 ```sh
 npm install
-npm run db     # starts PostgreSQL on port 5433
-npm run seed   # optional: demo users ana, bia and caio (password: presente123)
-               # caio is connected to both; ana and bia are not
-npm run dev    # http://localhost:3000
+npm run db                          # starts Supabase in Docker and applies the migrations
+npm run -s db:env > .env.local      # saves the local address and keys
+npm run dev                         # http://localhost:3000
 ```
 
-`npm test` needs the database running. It removes the users it creates.
+`npm test` runs against that local database and removes the users it creates.
+`npx supabase stop` turns it off.
 
-To use another database or port, copy `.env.example` to `.env`.
+To use a hosted project instead of Docker, copy `.env.example` to `.env.local` and
+fill in the two values. The tests refuse to run against a hosted project.
+
+## Setting up a hosted project
+
+1. Create a Supabase project with the Data API on and "Grant API access to new tables
+   automatically" off.
+2. In Authentication, under the Email provider, turn "Confirm email" off and set the
+   minimum password length to 8.
+3. Apply the migrations: `npx supabase login`, `npx supabase link` and
+   `npx supabase db push --remote`.
 
 ## License
 

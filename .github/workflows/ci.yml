@@ -19,20 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
-    services:
-      db:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: hoshi
-          POSTGRES_PASSWORD: hoshi
-          POSTGRES_DB: hoshi
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U hoshi"
-          --health-interval 2s
-          --health-retries 30
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -59,6 +45,17 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run format:check
 
-      - name: Run tests
+      - name: Build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+
+      - name: Start Supabase
+        id: db
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          npm run db
+          npm run -s db:env > .env.local
+
+      - name: Run tests
+        if: ${{ !cancelled() && steps.db.outcome == 'success' }}
         run: npm test

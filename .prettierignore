@@ -1,1 +1,4 @@
 package-lock.json
+dist/
+supabase/config.*
+supabase/.*

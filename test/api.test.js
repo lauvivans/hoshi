@@ -1,144 +1,178 @@
+// Runs the app's API layer against a real local Supabase (npm run db).
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { after, before, test } from 'node:test'
-import { app } from '../src/app.js'
-import { migrate, pool, query } from '../src/db.js'
+import { createClient } from '@supabase/supabase-js'
+import pg from 'pg'
+import { createApi } from '../src/api.js'
 
+const {
+  VITE_SUPABASE_URL: url,
+  VITE_SUPABASE_PUBLISHABLE_KEY: key,
+  TEST_DB_URL,
+} = process.env
+// The cleanup below deletes users, so never point it at a hosted project.
+assert.match(TEST_DB_URL ?? '', /@(127\.0\.0\.1|localhost):/)
+assert.match(url ?? '', /^http:\/\/(127\.0\.0\.1|localhost):/)
+
+const db = new pg.Pool({ connectionString: TEST_DB_URL })
 const names = ['owner', 'friend', 'other', 'stranger'].map(
   (role) => `${role}_${randomBytes(4).toString('hex')}`,
 )
-let server
-let owner, friend, other, stranger
+const [ownerName, friendName, otherName, strangerName] = names
+const newClient = () =>
+  createClient(url, key, { auth: { persistSession: false } })
+const clients = names.map(newClient)
+const [owner, friend, other, stranger] = clients.map(createApi)
 
-async function signUp(username) {
-  const base = `http://127.0.0.1:${server.address().port}/api`
-  let cookie = ''
-  const call = async (method, path, body) => {
-    const res = await fetch(base + path, {
-      method,
-      headers: { 'content-type': 'application/json', cookie },
-      body: body && JSON.stringify(body),
-    })
-    cookie ||= res.headers.get('set-cookie')?.split(';')[0] ?? ''
-    const text = await res.text()
-    const isJson = res.headers.get('content-type')?.includes('json')
-    return { status: res.status, data: isJson ? JSON.parse(text) : text }
-  }
-  const { status } = await call('POST', '/signup', {
-    username,
-    password: 'long-enough',
-  })
-  assert.equal(status, 200)
-  return call
+const NOT_FOUND = /não está na sua lista/
+const UNAVAILABLE = /não está disponível/
+
+async function addItem(api, username, item) {
+  await api.addItem(item)
+  return (await api.list(username))[0]
 }
 
 before(async () => {
-  await migrate()
-  server = app.listen(0, '127.0.0.1')
-  await new Promise((resolve) => server.once('listening', resolve))
-  ;[owner, friend, other, stranger] = await Promise.all(names.map(signUp))
-  // One link works for several people.
-  const { data } = await owner('POST', '/invites')
-  for (const guest of [friend, other])
+  for (const [i, api] of [owner, friend, other, stranger].entries())
     assert.equal(
-      (await guest('POST', `/invites/${data.token}/accept`)).status,
-      200,
+      await api.signUp({ username: names[i], password: 'long-enough' }),
+      names[i],
     )
+  // One link works for several people.
+  const token = await owner.createInvite()
+  assert.equal(await friend.getInvite(token), ownerName)
+  for (const guest of [friend, other])
+    assert.equal(await guest.acceptInvite(token), ownerName)
 })
 
 after(async () => {
-  await query('DELETE FROM users WHERE username = ANY($1)', [names])
-  server.close()
-  await pool.end()
+  await db.query('DELETE FROM auth.users WHERE email LIKE ANY($1)', [
+    names.map((name) => `${name}@%`),
+  ])
+  await db.end()
 })
 
 test('reservations stay hidden from the owner and exclusive among visitors', async () => {
-  const { data: item } = await owner('POST', '/items', {
-    name: 'Book',
-  })
-  const reservation = `/items/${item.id}/reservation`
-  const list = `/lists/${names[0]}`
+  const item = await addItem(owner, ownerName, { name: ' Book ', note: ' ' })
+  assert.equal(item.name, 'Book')
+  assert.equal(item.note, null)
+  await assert.rejects(owner.reserve(item.id), UNAVAILABLE)
 
-  assert.equal((await owner('PUT', reservation)).status, 409)
-
-  const attempts = await Promise.all([
-    friend('PUT', reservation),
-    other('PUT', reservation),
+  const attempts = await Promise.allSettled([
+    friend.reserve(item.id),
+    other.reserve(item.id),
   ])
-  assert.deepEqual(attempts.map((a) => a.status).sort(), [204, 409])
-
+  assert.deepEqual(attempts.map((a) => a.status).sort(), [
+    'fulfilled',
+    'rejected',
+  ])
   const [winner, loser] =
-    attempts[0].status === 204 ? [friend, other] : [other, friend]
-  assert.equal((await winner('GET', list)).data[0].status, 'mine')
-  assert.equal((await loser('GET', list)).data[0].status, 'taken')
-  assert.deepEqual((await owner('GET', list)).data, [item])
+    attempts[0].status === 'fulfilled' ? [friend, other] : [other, friend]
+  const status = async (api) => (await api.list(ownerName))[0].status
+  assert.equal(await status(winner), 'mine')
+  assert.equal(await status(loser), 'taken')
+  assert.deepEqual((await owner.list(ownerName))[0], item)
+  assert.equal(item.status, null)
 
-  await loser('DELETE', reservation)
-  assert.equal((await winner('GET', list)).data[0].status, 'mine')
-  await winner('DELETE', reservation)
-  assert.equal((await loser('GET', list)).data[0].status, 'free')
+  await loser.release(item.id)
+  assert.equal(await status(winner), 'mine')
+  await winner.release(item.id)
+  assert.equal(await status(loser), 'free')
+})
+
+test('the tables are closed to direct access', async () => {
+  const [client, friendClient] = clients
+  for (const table of ['profiles', 'connections', 'invites', 'reservations']) {
+    const { error } = await client.from(table).select()
+    assert.equal(error?.code, '42501', table)
+  }
+  await addItem(owner, ownerName, { name: 'Chair' })
+  // Friends read lists through get_list only, which hides who reserved.
+  assert.deepEqual((await friendClient.from('items').select()).data, [])
+  const update = await client.from('items').update({ name: 'X' }).gt('id', 0)
+  assert.equal(update.error?.code, '42501')
+  const { data } = await friendClient.auth.getUser()
+  const forged = await client
+    .from('items')
+    .insert({ name: 'X', owner_id: data.user.id })
+  assert.equal(forged.error?.code, '42501')
 })
 
 test('only the owner can delete an item', async () => {
-  const { data: item } = await owner('POST', '/items', { name: 'Mug' })
-  assert.equal((await friend('DELETE', `/items/${item.id}`)).status, 404)
-  assert.equal((await owner('DELETE', `/items/${item.id}`)).status, 204)
-})
-
-test('rejects unsafe links, bad ids and anonymous access', async () => {
-  const add = (body) => owner('POST', '/items', { name: 'X', ...body })
-  assert.equal((await add({ url: 'javascript:alert(1)' })).status, 400)
-  assert.equal((await owner('DELETE', '/items/abc')).status, 404)
-
-  const { port } = server.address()
-  const res = await fetch(`http://127.0.0.1:${port}/api/people`)
-  assert.equal(res.status, 401)
+  const item = await addItem(owner, ownerName, { name: 'Mug' })
+  await friend.removeItem(item.id)
+  assert.equal((await owner.list(ownerName))[0].id, item.id)
+  await owner.removeItem(item.id)
+  assert.notEqual((await owner.list(ownerName))[0]?.id, item.id)
 })
 
 test('people only see and reserve from lists they are connected to', async () => {
-  const { data: item } = await owner('POST', '/items', { name: 'Lamp' })
-  const list = `/lists/${names[0]}`
-
-  assert.deepEqual((await stranger('GET', '/people')).data, [])
-  assert.equal((await stranger('GET', list)).status, 404)
-  assert.equal(
-    (await stranger('PUT', `/items/${item.id}/reservation`)).status,
-    409,
-  )
+  const item = await addItem(owner, ownerName, { name: 'Lamp' })
+  assert.deepEqual(await stranger.people(), [])
+  await assert.rejects(stranger.list(ownerName), NOT_FOUND)
+  await assert.rejects(stranger.reserve(item.id), UNAVAILABLE)
   // Friends of the same person are not connected to each other.
-  assert.equal((await friend('GET', `/lists/${names[2]}`)).status, 404)
+  await assert.rejects(friend.list(otherName), NOT_FOUND)
   assert.deepEqual(
-    (await owner('GET', '/people')).data.map((p) => p.username).sort(),
-    [names[1], names[2]].sort(),
+    (await owner.people()).map((p) => p.username),
+    [friendName, otherName].sort(),
   )
 })
 
 test('rejects unknown, expired and own invites', async () => {
-  const accept = (user, token) => user('POST', `/invites/${token}/accept`)
-  const { data } = await owner('POST', '/invites')
-  assert.equal((await accept(owner, data.token)).status, 400)
-  assert.equal((await accept(stranger, 'nope')).status, 404)
-
-  await query(
-    `UPDATE invites SET expires_at = now()
-     WHERE user_id = (SELECT id FROM users WHERE username = $1)`,
-    [names[0]],
+  const token = await owner.createInvite()
+  await assert.rejects(owner.acceptInvite(token), /convite é seu/)
+  await assert.rejects(stranger.acceptInvite('nope'), /já expirou/)
+  await db.query(
+    `UPDATE public.invites SET expires_at = now() WHERE user_id =
+       (SELECT id FROM public.profiles WHERE username = $1)`,
+    [ownerName],
   )
-  assert.equal((await accept(stranger, data.token)).status, 404)
+  await assert.rejects(stranger.acceptInvite(token), /já expirou/)
 })
 
 test('removing a person cuts access both ways and frees reservations', async () => {
-  const { data: invite } = await stranger('POST', '/invites')
-  await other('POST', `/invites/${invite.token}/accept`)
-  const { data: item } = await stranger('POST', '/items', { name: 'Pen' })
-  const reservation = `/items/${item.id}/reservation`
-  assert.equal((await other('PUT', reservation)).status, 204)
+  await other.acceptInvite(await stranger.createInvite())
+  const item = await addItem(stranger, strangerName, { name: 'Pen' })
+  await other.reserve(item.id)
 
-  assert.equal((await stranger('DELETE', `/people/${names[2]}`)).status, 204)
-  assert.equal((await other('GET', `/lists/${names[3]}`)).status, 404)
-  assert.equal((await stranger('GET', `/lists/${names[2]}`)).status, 404)
-  const { rows } = await query('SELECT reserved_by FROM items WHERE id = $1', [
-    item.id,
-  ])
-  assert.equal(rows[0].reserved_by, null)
+  await stranger.removePerson(otherName)
+  await assert.rejects(other.list(strangerName), NOT_FOUND)
+  await assert.rejects(stranger.list(otherName), NOT_FOUND)
+  const { rows } = await db.query(
+    'SELECT FROM public.reservations WHERE item_id = $1',
+    [item.id],
+  )
+  assert.equal(rows.length, 0)
+})
+
+test('rejects unsafe links, bad sign-ups, bad logins and anonymous access', async () => {
+  const link = { name: 'X', url: 'javascript:alert(1)' }
+  await assert.rejects(owner.addItem(link), /http/)
+
+  const visitor = newClient()
+  const api = createApi(visitor)
+  const password = 'long-enough'
+  await assert.rejects(api.people(), { loggedOut: true })
+  await assert.rejects(
+    api.signUp({ username: ownerName, password }),
+    /já existe/,
+  )
+  await assert.rejects(api.signUp({ username: 'a b', password }), /3 a 20/)
+  await assert.rejects(
+    api.signUp({
+      username: `new_${ownerName}`.slice(0, 20),
+      password: 'short',
+    }),
+    /8 caracteres/,
+  )
+  // Calling Auth directly must not get around the username rules.
+  const direct = await visitor.auth.signUp({ email: 'a@example.com', password })
+  assert.ok(direct.error)
+  await assert.rejects(
+    api.logIn({ username: ownerName, password: 'wrong-password' }),
+    /incorretos/,
+  )
+  assert.equal(await api.logIn({ username: ownerName, password }), ownerName)
 })
